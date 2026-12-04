@@ -973,7 +973,14 @@
       line-height: 1.2;
       text-align: center;
     }
-
+    .calculator-note {
+      margin: 4px auto 0;
+      max-width: 500px;
+      color: var(--muted);
+      font-size: 9.5px;
+      line-height: 1.35;
+      text-align: center;
+    }
     .benchmark-input-anchor {
       display: none;
     }
@@ -1475,6 +1482,11 @@
               </div>
 
               <div class="caption">Prediction percentiles</div>
+
+              <p class="calculator-note">
+                Estimates pool all business structures.
+                <span id="businessStructureDifference">Reported company/trust rates are currently $5/hour higher at the median than sole-trader rates.</span>
+              </p>
             </div>
           </div>
         </section>
@@ -2257,9 +2269,10 @@
          * B = rate
          * C = years
          * E = MMM
+         * J = business structure
          */
         const tq =
-          'select A,B,C,E where B is not null';
+          'select A,B,C,E,J where B is not null';
 
         const params = new URLSearchParams({
           sheet: SHEET_NAME,
@@ -2302,17 +2315,75 @@
           timestampMs: getDateMsFromCell(cells[0]),
           rate: toNum(getCellRawValue(cells[1])),
           yearsRaw: toNum(getCellRawValue(cells[2])),
-          mmm: toInt(getCellRawValue(cells[3]))
+          mmm: toInt(getCellRawValue(cells[3])),
+          structure: String(getCellRawValue(cells[4])).trim()
         };
       });
     }
+    function formatBusinessStructureDifference(rows) {
+      const rates = {
+        'Company/trust': [],
+        'Sole trader': []
+      };
 
+      rows.forEach(row => {
+        const group = row.structure;
+        const rate = Number(row.rate);
+
+        if (
+          Object.prototype.hasOwnProperty.call(rates, group) &&
+          Number.isFinite(rate) &&
+          rate > 0
+        ) {
+          rates[group].push(rate);
+        }
+      });
+
+      function median(values) {
+        const sorted = [...values].sort((a, b) => a - b);
+        const middle = Math.floor(sorted.length / 2);
+
+        return sorted.length % 2
+          ? sorted[middle]
+          : (sorted[middle - 1] + sorted[middle]) / 2;
+      }
+
+      const companyRates = rates['Company/trust'];
+      const soleTraderRates = rates['Sole trader'];
+
+      if (!companyRates.length || !soleTraderRates.length) {
+        return 'There is not enough reported data to compare business structures.';
+      }
+
+      const difference =
+        median(companyRates) - median(soleTraderRates);
+
+      if (difference === 0) {
+        return 'Reported company/trust and sole-trader rates currently have the same median.';
+      }
+
+      const amount = new Intl.NumberFormat('en-AU', {
+        maximumFractionDigits: 2
+      }).format(Math.abs(difference));
+
+      const direction = difference > 0 ? 'higher' : 'lower';
+
+      return `Reported company/trust rates are currently $${amount}/hour ${direction} at the median than sole-trader rates.`;
+    }
+
+    function buildLocumModel(rawRows) {
+      const model = buildModel(rawRows);
+      model.businessStructureDifference =
+        formatBusinessStructureDifference(rawRows);
+
+      return model;
+    }
     function loadLocumModel() {
       return loadGvizData().then(response => {
         const rawRows =
           normaliseRowsFromGviz(response);
 
-        return buildModel(rawRows);
+        return buildLocumModel(rawRows);
       });
     }
 
@@ -2392,7 +2463,7 @@
               .filter(
                 row =>
                   Array.isArray(row) &&
-                  row.length >= 4 &&
+                  row.length >= 5 &&
                   row[1] !== '' &&
                   row[1] !== null &&
                   row[1] !== undefined
@@ -2403,7 +2474,8 @@
                     { v: row[0] },
                     { v: row[1] },
                     { v: row[2] },
-                    { v: row[3] }
+                    { v: row[3] },
+                    { v: row[4] ?? '' }
                   ]
                 })
               );
@@ -2470,7 +2542,7 @@
           const rawRows =
             normaliseRowsFromGviz(response);
 
-          return buildModel(rawRows);
+          return buildLocumModel(rawRows);
         });
     }
 
@@ -2781,6 +2853,10 @@
          */
         const model =
           await loadLocumModelWithFallback();
+
+        document.getElementById(
+          'businessStructureDifference'
+        ).textContent = model.businessStructureDifference;
 
         const res = predict(
           {
