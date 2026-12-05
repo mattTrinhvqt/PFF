@@ -2638,12 +2638,107 @@
     function buildLegendItem(
       colour,
       label,
-      markerType = 'square'
+      markerType = 'square',
+      outlineOnly = false
     ) {
       return {
         colour,
         label,
-        markerType
+        markerType,
+        outlineOnly
+      };
+    }
+
+    function setupLocumDisplayLegend(
+      options = {}
+    ) {
+      const legend =
+        options.legend;
+
+      const controller =
+        PFFCharts.setupDisplayLegend(
+          options
+        );
+
+      let currentItems = [];
+
+      function applyMarkerStyles() {
+        if (!legend) {
+          return;
+        }
+
+        Array.from(
+          legend.children
+        ).forEach((wrapper, index) => {
+          const item =
+            currentItems[index];
+
+          if (!item?.outlineOnly) {
+            return;
+          }
+
+          const marker =
+            wrapper.querySelector(
+              '.legend-bubble'
+            );
+
+          if (!marker) {
+            return;
+          }
+
+          marker.style.background =
+            'transparent';
+
+          marker.style.border =
+            `1.5px solid ${
+              item.colour ||
+              '#69718a'
+            }`;
+
+          marker.style.boxSizing =
+            'border-box';
+        });
+      }
+
+      const observer =
+        legend
+          ? new MutationObserver(
+              applyMarkerStyles
+            )
+          : null;
+
+      observer?.observe(
+        legend,
+        {
+          childList: true
+        }
+      );
+
+      return {
+        update(items, animate = true) {
+          currentItems =
+            Array.from(
+              items || []
+            );
+
+          controller.update(
+            currentItems,
+            animate
+          );
+        },
+
+        refresh() {
+          controller.refresh();
+
+          requestAnimationFrame(
+            applyMarkerStyles
+          );
+        },
+
+        destroy() {
+          observer?.disconnect();
+          controller.destroy();
+        }
       };
     }
 
@@ -3674,6 +3769,102 @@
       };
     }
 
+    function buildBubbleLegendItems(view) {
+      const store =
+        bubbleStores[view];
+
+      const config =
+        bubbleConfig(view);
+
+      if (
+        view === 'employer' &&
+        store.splitKeys.size > 0
+      ) {
+        const employerItems =
+          Array.from(
+            store.splitKeys
+          ).map(categoryKey =>
+            buildLegendItem(
+              config.colour(
+                categoryKey
+              ),
+              config.label(
+                categoryKey
+              ),
+              'bubble'
+            )
+          );
+
+        const representedStates =
+          new Set(
+            store.rawPoints
+              .map(point =>
+                point.state
+              )
+              .filter(state =>
+                STATE_ORDER.includes(
+                  state
+                )
+              )
+          );
+
+        const stateItems =
+          STATE_ORDER
+            .filter(state =>
+              representedStates.has(
+                state
+              )
+            )
+            .map(state =>
+              buildLegendItem(
+                STATE_COLOURS[state] ||
+                  '#69718a',
+                state,
+                'bubble',
+                true
+              )
+            );
+
+        const hasUnspecifiedState =
+          store.rawPoints.some(
+            point =>
+              !STATE_ORDER.includes(
+                point.state
+              )
+          );
+
+        return [
+          ...employerItems,
+          ...stateItems,
+          ...(
+            hasUnspecifiedState
+              ? [
+                  buildLegendItem(
+                    '#69718a',
+                    'Unspecified',
+                    'bubble',
+                    true
+                  )
+                ]
+              : []
+          )
+        ];
+      }
+
+      return store.categories.map(
+        categoryKey =>
+          buildLegendItem(
+            config.colour(
+              categoryKey
+            ),
+            config.label(
+              categoryKey
+            ),
+            'bubble'
+          )
+      );
+    }
+
     function getBaseBubbleRadius(
       respondents
     ) {
@@ -4530,17 +4721,49 @@
               );
             },
 
-            pointBorderWidth:
-              0,
+            pointBorderWidth(context) {
+              return context.raw
+                ?.bubbleView ===
+                'employer'
+                ? 1.5
+                : 0;
+            },
 
-            pointHoverBorderWidth:
-              0,
+            pointHoverBorderWidth(context) {
+              return context.raw
+                ?.bubbleView ===
+                'employer'
+                ? 1.5
+                : 0;
+            },
 
-            pointBorderColor:
-              'rgba(0, 0, 0, 0)',
+            pointBorderColor(context) {
+              const state =
+                context.raw?.state;
 
-            pointHoverBorderColor:
-              'rgba(0, 0, 0, 0)',
+              return context.raw
+                ?.bubbleView ===
+                'employer'
+                ? STATE_COLOURS[
+                    state
+                  ] ||
+                    '#69718a'
+                : 'rgba(0, 0, 0, 0)';
+            },
+
+            pointHoverBorderColor(context) {
+              const state =
+                context.raw?.state;
+
+              return context.raw
+                ?.bubbleView ===
+                'employer'
+                ? STATE_COLOURS[
+                    state
+                  ] ||
+                    '#69718a'
+                : 'rgba(0, 0, 0, 0)';
+            },
 
             showLine:
               false,
@@ -4589,17 +4812,8 @@
           }),
 
         legendItems:
-          store.categories.map(
-            categoryKey =>
-              buildLegendItem(
-                config.colour(
-                  categoryKey
-                ),
-                config.label(
-                  categoryKey
-                ),
-                'bubble'
-              )
+          buildBubbleLegendItems(
+            view
           ),
 
         note:
@@ -7468,6 +7682,13 @@
       chart.data.datasets[1].data =
         store.rawPoints;
 
+      updateLegend(
+        buildBubbleLegendItems(
+          view
+        ),
+        true
+      );
+
       const xAxisTransitionActive =
         employerOverlayXAxis
           ? beginXAxisOptionTransition(
@@ -7747,6 +7968,13 @@
           store.mergeProgress = 0;
           store.dimProgress = 0;
 
+          updateLegend(
+            buildBubbleLegendItems(
+              view
+            ),
+            true
+          );
+
           if (xAxisTransitionActive) {
             completeXAxisOptionTransition(
               employerBaseXAxis
@@ -7794,7 +8022,7 @@
       });
 
     legendController =
-      PFFCharts.setupDisplayLegend({
+      setupLocumDisplayLegend({
         legend:
           chartLegend,
         leftButton:
