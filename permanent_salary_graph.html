@@ -340,6 +340,37 @@
     const RURALITY_COLOURS =
       PFF.mmmColours;
 
+    const EMPLOYER_RURALITY_GROUPS = [
+      {
+        key: 'metro',
+        label: 'Metro (MM1)',
+        colour: '#30475d'
+      },
+      {
+        key: 'nonmetro',
+        label: 'Non-metro (MM2–7)',
+        colour: '#b54a0a'
+      }
+    ];
+
+    function employerRuralityGroup(
+      value
+    ) {
+      if (value === 'MM1') {
+        return EMPLOYER_RURALITY_GROUPS[0];
+      }
+
+      if (
+        RURALITY_ORDER
+          .slice(1)
+          .includes(value)
+      ) {
+        return EMPLOYER_RURALITY_GROUPS[1];
+      }
+
+      return null;
+    }
+
     const EMPLOYER_FRONT_NAMES = Object.freeze({
       '1001': '1001 Optometry',
       bn: 'Bailey Nelson',
@@ -2616,12 +2647,107 @@
     function buildLegendItem(
       colour,
       label,
-      markerType = 'square'
+      markerType = 'square',
+      outlineOnly = false
     ) {
       return {
         colour,
         label,
-        markerType
+        markerType,
+        outlineOnly
+      };
+    }
+
+    function setupPermanentSalaryDisplayLegend(
+      options = {}
+    ) {
+      const legend =
+        options.legend;
+
+      const controller =
+        PFFCharts.setupDisplayLegend(
+          options
+        );
+
+      let currentItems = [];
+
+      function applyMarkerStyles() {
+        if (!legend) {
+          return;
+        }
+
+        Array.from(
+          legend.children
+        ).forEach((wrapper, index) => {
+          const item =
+            currentItems[index];
+
+          if (!item?.outlineOnly) {
+            return;
+          }
+
+          const marker =
+            wrapper.querySelector(
+              '.legend-bubble'
+            );
+
+          if (!marker) {
+            return;
+          }
+
+          marker.style.background =
+            'transparent';
+
+          marker.style.border =
+            `1.5px solid ${
+              item.colour ||
+              '#69718a'
+            }`;
+
+          marker.style.boxSizing =
+            'border-box';
+        });
+      }
+
+      const observer =
+        legend
+          ? new MutationObserver(
+              applyMarkerStyles
+            )
+          : null;
+
+      observer?.observe(
+        legend,
+        {
+          childList: true
+        }
+      );
+
+      return {
+        update(items, animate = true) {
+          currentItems =
+            Array.from(
+              items || []
+            );
+
+          controller.update(
+            currentItems,
+            animate
+          );
+        },
+
+        refresh() {
+          controller.refresh();
+
+          requestAnimationFrame(
+            applyMarkerStyles
+          );
+        },
+
+        destroy() {
+          observer?.disconnect();
+          controller.destroy();
+        }
       };
     }
 
@@ -3356,6 +3482,99 @@
             ] ||
             '#777777'
       };
+    }
+
+    function buildBubbleLegendItems(view) {
+      const store =
+        bubbleStores[view];
+
+      const config =
+        bubbleConfig(view);
+
+      if (
+        view === 'employer' &&
+        store.splitKeys.size > 0
+      ) {
+        const employerItems =
+          Array.from(
+            store.splitKeys
+          ).map(categoryKey =>
+            buildLegendItem(
+              config.colour(
+                categoryKey
+              ),
+              config.label(
+                categoryKey
+              ),
+              'bubble'
+            )
+          );
+
+        const representedGroups =
+          new Set(
+            store.rawPoints
+              .map(point =>
+                employerRuralityGroup(
+                  point.rurality
+                )?.key
+              )
+              .filter(Boolean)
+          );
+
+        const ruralityItems =
+          EMPLOYER_RURALITY_GROUPS
+            .filter(group =>
+              representedGroups.has(
+                group.key
+              )
+            )
+            .map(group =>
+              buildLegendItem(
+                group.colour,
+                group.label,
+                'bubble',
+                true
+              )
+            );
+
+        const hasUnspecifiedRurality =
+          store.rawPoints.some(
+            point =>
+              !employerRuralityGroup(
+                point.rurality
+              )
+          );
+
+        return [
+          ...employerItems,
+          ...ruralityItems,
+          ...(
+            hasUnspecifiedRurality
+              ? [
+                  buildLegendItem(
+                    '#69718a',
+                    'Unspecified',
+                    'bubble',
+                    true
+                  )
+                ]
+              : []
+          )
+        ];
+      }
+
+      return store.categories.map(
+        categoryKey =>
+          buildLegendItem(
+            config.colour(
+              categoryKey
+            ),
+            config.label(
+              categoryKey
+            ),
+            'bubble'
+          )
+      );
     }
 
     function bubbleRadius(respondents) {
@@ -4126,23 +4345,57 @@
               );
             },
 
-            pointBorderWidth: 0,
-            pointHoverBorderWidth: 0,
-            pointBorderColor: 'rgba(0, 0, 0, 0)',
-            pointHoverBorderColor: 'rgba(0, 0, 0, 0)'
+            pointBorderWidth(context) {
+              return context.raw
+                ?.bubbleView ===
+                'employer'
+                ? 1.5
+                : 0;
+            },
+
+            pointHoverBorderWidth(context) {
+              return context.raw
+                ?.bubbleView ===
+                'employer'
+                ? 1.5
+                : 0;
+            },
+
+            pointBorderColor(context) {
+              const group =
+                employerRuralityGroup(
+                  context.raw?.rurality
+                );
+
+              return context.raw
+                ?.bubbleView ===
+                'employer'
+                ? group?.colour ||
+                    '#69718a'
+                : 'rgba(0, 0, 0, 0)';
+            },
+
+            pointHoverBorderColor(context) {
+              const group =
+                employerRuralityGroup(
+                  context.raw?.rurality
+                );
+
+              return context.raw
+                ?.bubbleView ===
+                'employer'
+                ? group?.colour ||
+                    '#69718a'
+                : 'rgba(0, 0, 0, 0)';
+            }
           }
         ],
 
         xScale: bubbleHiddenXAxis(),
 
         legendItems:
-          store.categories.map(
-            key =>
-              buildLegendItem(
-                config.colour(key),
-                config.label(key),
-                'bubble'
-              )
+          buildBubbleLegendItems(
+            view
           ),
 
         note: ''
@@ -6734,6 +6987,13 @@
       chart.data.datasets[1].data =
         store.rawPoints;
 
+      updateLegend(
+        buildBubbleLegendItems(
+          view
+        ),
+        true
+      );
+
       const xAxisTransitionActive =
         employerOverlayXAxis
           ? beginXAxisOptionTransition(
@@ -7004,6 +7264,13 @@
           store.mergeProgress = 0;
           store.dimProgress = 0;
 
+          updateLegend(
+            buildBubbleLegendItems(
+              view
+            ),
+            true
+          );
+
           if (xAxisTransitionActive) {
             completeXAxisOptionTransition(
               employerBaseXAxis
@@ -7061,7 +7328,7 @@
       });
 
     legendController =
-      PFFCharts.setupDisplayLegend({
+      setupPermanentSalaryDisplayLegend({
         legend:
           chartLegend,
         leftButton:
