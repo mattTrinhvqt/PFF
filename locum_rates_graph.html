@@ -1816,6 +1816,55 @@
       employer: createBubbleStore()
     };
 
+    const hiddenEmployerKeys =
+      new Set();
+
+    const hiddenEmployerStates =
+      new Set();
+
+    let legendVisibilityAnimationToken =
+      0;
+
+    function employerStateFilterKey(
+      value
+    ) {
+      return STATE_ORDER.includes(
+        value
+      )
+        ? value
+        : 'unspecified';
+    }
+
+    function employerBubbleVisible(raw) {
+      return !(
+        raw?.bubbleView ===
+          'employer' &&
+        hiddenEmployerKeys.has(
+          raw?.categoryKey
+        )
+      );
+    }
+
+    function rawBubblePointVisible(raw) {
+      if (
+        raw?.bubbleView !==
+        'employer'
+      ) {
+        return true;
+      }
+
+      return (
+        !hiddenEmployerKeys.has(
+          raw?.categoryKey
+        ) &&
+        !hiddenEmployerStates.has(
+          employerStateFilterKey(
+            raw?.state
+          )
+        )
+      );
+    }
+
     let lastAggregateClickKey = null;
     let lastAggregateClickTime = 0;
 
@@ -2655,40 +2704,122 @@
       const legend =
         options.legend;
 
-      const controller =
-        PFFCharts.setupDisplayLegend(
-          options
-        );
+      const leftButton =
+        options.leftButton;
+
+      const rightButton =
+        options.rightButton;
+
+      if (!legend) {
+        return {
+          update() {},
+          syncItems() {},
+          refresh() {},
+          destroy() {}
+        };
+      }
+
+      const scroller =
+        PFF.setupScrollableRegion({
+          scroller: legend,
+          leftButton,
+          rightButton
+        });
 
       let currentItems = [];
+      let currentSignature = '';
+      let animationToken = 0;
+      let structureTransitioning =
+        false;
 
-      function applyMarkerStyles() {
-        if (!legend) {
-          return;
+      function itemKey(item) {
+        return JSON.stringify([
+          item?.controlType || '',
+          item?.controlKey || '',
+          item?.label || ''
+        ]);
+      }
+
+      function applyItemState(
+        wrapper,
+        item
+      ) {
+        const active =
+          item?.active !== false;
+
+        wrapper.classList.toggle(
+          'is-hidden-series',
+          Boolean(
+            item?.interactive &&
+            !active
+          )
+        );
+
+        if (item?.interactive) {
+          wrapper.setAttribute(
+            'aria-pressed',
+            String(active)
+          );
+
+          wrapper.setAttribute(
+            'aria-label',
+            `${
+              active
+                ? 'Hide'
+                : 'Show'
+            } ${item.label}`
+          );
+        }
+      }
+
+      function appendItem(item) {
+        const interactive =
+          item?.interactive === true;
+
+        const wrapper =
+          document.createElement(
+            interactive
+              ? 'button'
+              : 'span'
+          );
+
+        if (interactive) {
+          wrapper.type = 'button';
+          wrapper.className =
+            'legend-item';
+        } else {
+          wrapper.className =
+            'legend-item is-display-only';
         }
 
-        Array.from(
-          legend.children
-        ).forEach((wrapper, index) => {
-          const item =
-            currentItems[index];
+        wrapper.dataset.legendKey =
+          itemKey(item);
 
-          if (!item?.outlineOnly) {
-            return;
-          }
+        const marker =
+          document.createElement(
+            'span'
+          );
 
-          const marker =
-            wrapper.querySelector(
-              '.legend-bubble'
-            );
+        marker.className =
+          item.markerType === 'line'
+            ? 'legend-line'
+            : item.markerType ===
+                'bubble'
+              ? 'legend-bubble'
+              : 'legend-square';
 
-          if (!marker) {
-            return;
-          }
+        marker.setAttribute(
+          'aria-hidden',
+          'true'
+        );
 
-          marker.style.background =
-            'transparent';
+        marker.style.background =
+          item.outlineOnly
+            ? 'transparent'
+            : item.colour ||
+              '#69718a';
 
+        if (item.outlineOnly) {
           marker.style.border =
             `1.5px solid ${
               item.colour ||
@@ -2697,47 +2828,280 @@
 
           marker.style.boxSizing =
             'border-box';
-        });
+        } else if (
+          item.markerType !==
+          'line'
+        ) {
+          marker.style.borderColor =
+            item.colour ||
+            '#69718a';
+        }
+
+        const label =
+          document.createElement(
+            'span'
+          );
+
+        label.textContent =
+          String(
+            item.label ||
+            ''
+          );
+
+        wrapper.append(
+          marker,
+          label
+        );
+
+        applyItemState(
+          wrapper,
+          item
+        );
+
+        if (interactive) {
+          wrapper.addEventListener(
+            'click',
+            () => {
+              if (structureTransitioning) {
+                return;
+              }
+
+              options.onToggle?.(
+                item
+              );
+            }
+          );
+        }
+
+        legend.appendChild(
+          wrapper
+        );
       }
 
-      const observer =
-        legend
-          ? new MutationObserver(
-              applyMarkerStyles
-            )
-          : null;
+      function renderItems(items) {
+        legend.replaceChildren();
+        legend.scrollLeft = 0;
 
-      observer?.observe(
-        legend,
-        {
-          childList: true
+        Array.from(
+          items || []
+        ).forEach(
+          appendItem
+        );
+
+        requestAnimationFrame(
+          scroller.update
+        );
+      }
+
+      function update(
+        items,
+        animate = true
+      ) {
+        const nextItems =
+          Array.from(
+            items || []
+          );
+
+        const signature =
+          JSON.stringify(
+            nextItems
+          );
+
+        currentItems =
+          nextItems;
+
+        if (
+          signature ===
+          currentSignature
+        ) {
+          requestAnimationFrame(
+            scroller.update
+          );
+
+          return;
         }
-      );
 
-      return {
-        update(items, animate = true) {
-          currentItems =
-            Array.from(
-              items || []
+        const token =
+          ++animationToken;
+
+        legend
+          .getAnimations?.()
+          .forEach(
+            animation =>
+              animation.cancel()
+          );
+
+        if (
+          !animate ||
+          PFF.reducedMotion() ||
+          !legend.animate
+        ) {
+          structureTransitioning =
+            false;
+
+          renderItems(
+            nextItems
+          );
+
+          currentSignature =
+            signature;
+
+          legend.style.opacity = '';
+          return;
+        }
+
+        structureTransitioning =
+          true;
+
+        const fadeOut =
+          legend.animate(
+            [
+              { opacity: 1 },
+              { opacity: 0 }
+            ],
+            {
+              duration: 170,
+              easing: 'ease-out',
+              fill: 'forwards'
+            }
+          );
+
+        fadeOut.finished
+          .then(() => {
+            if (
+              token !==
+              animationToken
+            ) {
+              return;
+            }
+
+            fadeOut.cancel();
+
+            renderItems(
+              nextItems
             );
 
-          controller.update(
-            currentItems,
-            animate
+            structureTransitioning =
+              false;
+
+            currentSignature =
+              signature;
+
+            const fadeIn =
+              legend.animate(
+                [
+                  { opacity: 0 },
+                  { opacity: 1 }
+                ],
+                {
+                  duration: 270,
+                  easing:
+                    'cubic-bezier(0.22, 1, 0.36, 1)'
+                }
+              );
+
+            fadeIn.finished
+              .then(
+                () =>
+                  fadeIn.cancel()
+              )
+              .catch(() => {});
+          })
+          .catch(() => {
+            if (
+              token !==
+              animationToken
+            ) {
+              return;
+            }
+
+            renderItems(
+              nextItems
+            );
+
+            structureTransitioning =
+              false;
+
+            currentSignature =
+              signature;
+          });
+      }
+
+      function syncItems(items) {
+        const nextItems =
+          Array.from(
+            items || []
           );
-        },
+
+        const wrappers =
+          Array.from(
+            legend.children
+          );
+
+        const sameStructure =
+          wrappers.length ===
+            nextItems.length &&
+          wrappers.every(
+            (wrapper, index) =>
+              wrapper.dataset.legendKey ===
+              itemKey(
+                nextItems[index]
+              )
+          );
+
+        currentItems =
+          nextItems;
+
+        currentSignature =
+          JSON.stringify(
+            nextItems
+          );
+
+        if (!sameStructure) {
+          renderItems(
+            nextItems
+          );
+
+          return;
+        }
+
+        wrappers.forEach(
+          (wrapper, index) =>
+            applyItemState(
+              wrapper,
+              nextItems[index]
+            )
+        );
+
+        requestAnimationFrame(
+          scroller.update
+        );
+      }
+
+      return {
+        update,
+        syncItems,
 
         refresh() {
-          controller.refresh();
-
           requestAnimationFrame(
-            applyMarkerStyles
+            scroller.update
           );
         },
 
         destroy() {
-          observer?.disconnect();
-          controller.destroy();
+          animationToken += 1;
+          structureTransitioning =
+            false;
+
+          legend
+            .getAnimations?.()
+            .forEach(
+              animation =>
+                animation.cancel()
+            );
+
+          scroller.destroy();
+          legend.replaceChildren();
         }
       };
     }
@@ -3815,15 +4179,24 @@
                 state
               )
             )
-            .map(state =>
-              buildLegendItem(
+            .map(state => ({
+              ...buildLegendItem(
                 STATE_COLOURS[state] ||
                   '#69718a',
                 state,
                 'bubble',
                 true
-              )
-            );
+              ),
+              interactive: true,
+              controlType:
+                'state',
+              controlKey:
+                state,
+              active:
+                !hiddenEmployerStates.has(
+                  state
+                )
+            }));
 
         const hasUnspecifiedState =
           store.rawPoints.some(
@@ -3839,12 +4212,23 @@
           ...(
             hasUnspecifiedState
               ? [
-                  buildLegendItem(
-                    '#69718a',
-                    'Unspecified',
-                    'bubble',
-                    true
-                  )
+                  {
+                    ...buildLegendItem(
+                      '#69718a',
+                      'Unspecified',
+                      'bubble',
+                      true
+                    ),
+                    interactive: true,
+                    controlType:
+                      'state',
+                    controlKey:
+                      'unspecified',
+                    active:
+                      !hiddenEmployerStates.has(
+                        'unspecified'
+                      )
+                  }
                 ]
               : []
           )
@@ -3852,8 +4236,8 @@
       }
 
       return store.categories.map(
-        categoryKey =>
-          buildLegendItem(
+        categoryKey => ({
+          ...buildLegendItem(
             config.colour(
               categoryKey
             ),
@@ -3861,7 +4245,23 @@
               categoryKey
             ),
             'bubble'
+          ),
+          ...(
+            view === 'employer'
+              ? {
+                  interactive: true,
+                  controlType:
+                    'employer',
+                  controlKey:
+                    categoryKey,
+                  active:
+                    !hiddenEmployerKeys.has(
+                      categoryKey
+                    )
+                }
+              : {}
           )
+        })
       );
     }
 
@@ -4472,6 +4872,12 @@
     }
 
     function getBubbleVisibility(raw) {
+      if (
+        !employerBubbleVisible(raw)
+      ) {
+        return 0;
+      }
+
       const store =
         bubbleStores[
           raw.bubbleView
@@ -4695,21 +5101,43 @@
             parsing:
               false,
 
-            pointRadius:
-              CONFIG.rawPointRadius,
+            pointRadius(context) {
+              return rawBubblePointVisible(
+                context.raw
+              )
+                ? CONFIG.rawPointRadius
+                : 0;
+            },
 
-            pointHoverRadius:
-              CONFIG.rawPointRadius +
-              0.8,
+            pointHoverRadius(context) {
+              return rawBubblePointVisible(
+                context.raw
+              )
+                ? CONFIG.rawPointRadius +
+                    0.8
+                : 0;
+            },
 
-            pointHitRadius:
-              2,
+            pointHitRadius(context) {
+              return rawBubblePointVisible(
+                context.raw
+              )
+                ? 2
+                : 0;
+            },
 
             pointBackgroundColor(context) {
               return rgba(
                 context.raw?.colour ||
                 '#777777',
-                CONFIG.aggregateOpacity
+                CONFIG.aggregateOpacity *
+                (
+                  rawBubblePointVisible(
+                    context.raw
+                  )
+                    ? 1
+                    : 0
+                )
               );
             },
 
@@ -4717,14 +5145,24 @@
               return rgba(
                 context.raw?.colour ||
                 '#777777',
-                CONFIG.aggregateHoverOpacity
+                CONFIG.aggregateHoverOpacity *
+                (
+                  rawBubblePointVisible(
+                    context.raw
+                  )
+                    ? 1
+                    : 0
+                )
               );
             },
 
             pointBorderWidth(context) {
               return context.raw
                 ?.bubbleView ===
-                'employer'
+                'employer' &&
+                rawBubblePointVisible(
+                  context.raw
+                )
                 ? 1.5
                 : 0;
             },
@@ -4732,7 +5170,10 @@
             pointHoverBorderWidth(context) {
               return context.raw
                 ?.bubbleView ===
-                'employer'
+                'employer' &&
+                rawBubblePointVisible(
+                  context.raw
+                )
                 ? 1.5
                 : 0;
             },
@@ -5360,12 +5801,35 @@
 
     function getInteractiveElement(elements) {
       return elements.find(element => {
-        const role =
+        const dataset =
           chart
             ?.data
             ?.datasets
-            ?.[element.datasetIndex]
-            ?.datasetRole;
+            ?.[element.datasetIndex];
+
+        const role =
+          dataset?.datasetRole;
+
+        const raw =
+          dataset
+            ?.data
+            ?.[element.index];
+
+        if (
+          role ===
+            'bubbleAggregate' &&
+          getBubbleVisibility(raw) <=
+            0.001
+        ) {
+          return false;
+        }
+
+        if (
+          role === 'bubbleRaw' &&
+          !rawBubblePointVisible(raw)
+        ) {
+          return false;
+        }
 
         return (
           role === 'continuousPoints' ||
@@ -5596,8 +6060,16 @@
 
           renderedPoints.forEach(
             (element, index) => {
+              const raw =
+                dataset
+                  .data
+                  ?.[index];
+
               if (
                 !element ||
+                !rawBubblePointVisible(
+                  raw
+                ) ||
                 typeof element.inRange !==
                   'function' ||
                 !element.inRange(
@@ -5680,8 +6152,16 @@
 
           renderedPoints.forEach(
             (element, index) => {
+              const raw =
+                dataset
+                  .data
+                  ?.[index];
+
               if (
                 !element ||
+                getBubbleVisibility(
+                  raw
+                ) <= 0.001 ||
                 typeof element.inRange !==
                   'function' ||
                 !element.inRange(
@@ -6080,6 +6560,29 @@
           const pixels =
             renderedElements
               .map((element, index) => {
+                const raw =
+                  data[index] || {};
+
+                if (
+                  dataset.datasetRole ===
+                    'bubbleAggregate' &&
+                  getBubbleVisibility(
+                    raw
+                  ) <= 0.001
+                ) {
+                  return null;
+                }
+
+                if (
+                  dataset.datasetRole ===
+                    'bubbleRaw' &&
+                  !rawBubblePointVisible(
+                    raw
+                  )
+                ) {
+                  return null;
+                }
+
                 if (
                   !Number.isFinite(
                     element?.x
@@ -6099,7 +6602,7 @@
                     element.y,
 
                   raw:
-                    data[index] || {},
+                    raw,
 
                   role:
                     dataset.datasetRole,
@@ -6123,10 +6626,15 @@
                       'rgba(119, 119, 119, 0.35)',
 
                     radius:
-                      Number(
-                        element.options?.radius
-                      ) ||
-                      CONFIG.pointRadius,
+                      Number.isFinite(
+                        Number(
+                          element.options?.radius
+                        )
+                      )
+                        ? Number(
+                            element.options?.radius
+                          )
+                        : CONFIG.pointRadius,
 
                     pointStyle:
                       element.options
@@ -7009,6 +7517,30 @@
                         return false;
                       }
 
+                      const role =
+                        item
+                          ?.dataset
+                          ?.datasetRole;
+
+                      if (
+                        role ===
+                          'bubbleAggregate' &&
+                        getBubbleVisibility(
+                          item.raw
+                        ) <= 0.001
+                      ) {
+                        return false;
+                      }
+
+                      if (
+                        role === 'bubbleRaw' &&
+                        !rawBubblePointVisible(
+                          item.raw
+                        )
+                      ) {
+                        return false;
+                      }
+
                       const signature =
                         tooltipEntrySignature(
                           item
@@ -7287,6 +7819,105 @@
         items,
         animate
       );
+    }
+
+    function toggleHiddenLegendValue(
+      values,
+      key
+    ) {
+      if (values.has(key)) {
+        values.delete(key);
+      } else {
+        values.add(key);
+      }
+    }
+
+    function refreshEmployerLegendVisibility() {
+      if (!chart) {
+        return;
+      }
+
+      chart.tooltip?.setActiveElements(
+        [],
+        {
+          x: 0,
+          y: 0
+        }
+      );
+
+      const duration =
+        PFF.reducedMotion()
+          ? 0
+          : 240;
+
+      const token =
+        ++legendVisibilityAnimationToken;
+
+      chart.options.animation.duration =
+        duration;
+
+      chart.update(
+        duration > 0
+          ? undefined
+          : 'none'
+      );
+
+      if (duration > 0) {
+        setTimeout(
+          () => {
+            if (
+              token !==
+                legendVisibilityAnimationToken ||
+              !chart
+            ) {
+              return;
+            }
+
+            chart.options.animation.duration =
+              0;
+          },
+          duration + 40
+        );
+      }
+    }
+
+    function handleEmployerLegendToggle(item) {
+      if (
+        activeView !== 'employer' ||
+        interactionLocked ||
+        viewMorphInProgress ||
+        !item?.interactive
+      ) {
+        return;
+      }
+
+      if (
+        item.controlType ===
+        'employer'
+      ) {
+        toggleHiddenLegendValue(
+          hiddenEmployerKeys,
+          item.controlKey
+        );
+      } else if (
+        item.controlType ===
+        'state'
+      ) {
+        toggleHiddenLegendValue(
+          hiddenEmployerStates,
+          item.controlKey
+        );
+      } else {
+        return;
+      }
+
+      legendController?.syncItems(
+        buildBubbleLegendItems(
+          'employer'
+        )
+      );
+
+      refreshEmployerLegendVisibility();
     }
 
     function updateChartNote(note) {
@@ -7968,6 +8599,10 @@
           store.mergeProgress = 0;
           store.dimProgress = 0;
 
+          if (view === 'employer') {
+            hiddenEmployerStates.clear();
+          }
+
           updateLegend(
             buildBubbleLegendItems(
               view
@@ -8028,7 +8663,9 @@
         leftButton:
           legendScrollLeft,
         rightButton:
-          legendScrollRight
+          legendScrollRight,
+        onToggle:
+          handleEmployerLegendToggle
       });
 
     interactionsController =
