@@ -9,14 +9,21 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
   <script src="./assets/pff_loader.js"></script>
   <script src="./assets/pff_chart_core.js"></script>
+  <script src="./assets/colours-and-settings.js"></script>
+  <script src="./assets/text-numbers-and-dates.js"></script>
+  <script src="./assets/chart-styling-and-defaults.js"></script>
+  <script src="./assets/chart-axes-and-ticks.js"></script>
+  <script src="./assets/chart-animations-and-transitions.js"></script>
+  <script src="./assets/chart-tooltips-and-hover.js"></script>
+  <script src="./assets/chart-responsive-layouts-and-touch.js"></script>
+  <script src="./assets/chart-reference-lines-and-annotations.js"></script>
+  <script src="./assets/chart-legends-and-interactions.js"></script>
 
   <style>
     :root {
       --sa-colour: #f03a47;
-      --model-colour: #f03a47;
       --pff-sufficient: #20c9d7;
       --pff-saturated: #ff00ff;
-      --break-colour: #69718a;
     }
 
     .single-tab-shell .tab-list { min-width: 0; }
@@ -45,28 +52,8 @@
       padding: 0 0 2px;
     }
 
-    .chart-legend .legend-item {
-      color: var(--pff-muted);
-      cursor: default;
-      pointer-events: none;
-    }
-
-    .chart-legend .legend-item:hover { color: var(--pff-muted); }
-
-    .legend-line {
-      height: 0;
-      background: transparent;
-      border-top: 3px solid var(--legend-colour);
-      border-radius: 0;
-    }
-
-    .legend-line.is-pre {
-      border-top-style: solid;
-    }
-
-    .legend-line.is-post {
-      border-top-style: dashed;
-    }
+    .chart-options-row #chartLegend { height: 28px; }
+    #chartLegend .pff-shared-legend__viewport { padding-inline: 4px; }
 
     .benchmark-legend {
       position: absolute;
@@ -215,20 +202,7 @@
       </div>
 
       <div class="chart-options-row">
-        <div class="legend-nav">
-          <div class="legend-viewport">
-            <div class="chart-legend" aria-label="Chart legend">
-              <span class="legend-item">
-                <span class="legend-line is-pre" style="--legend-colour: var(--model-colour)"></span>
-                <span>Pre-2015 trend</span>
-              </span>
-              <span class="legend-item">
-                <span class="legend-line is-post" style="--legend-colour: var(--model-colour)"></span>
-                <span>Post-2015 trend</span>
-              </span>
-            </div>
-          </div>
-        </div>
+        <div id="chartLegend"></div>
       </div>
 
       <div id="chartShell" class="chart-shell">
@@ -264,7 +238,36 @@
   </div>
 
   <script>
+  function startSaAnalogue() {
     'use strict';
+
+    const Shared = window.PFFModules || {};
+    const required = {
+      'Chart.js': window.Chart,
+      'pff_chart_core.js': window.PFF?.initialiseApp && window.PFFCharts,
+      'colours-and-settings.js': Shared.settings?.stateColours?.SA,
+      'text-numbers-and-dates.js': Shared.text?.numericCell,
+      'chart-styling-and-defaults.js': Shared.chartStyling?.getLineStyle,
+      'chart-axes-and-ticks.js': Shared.chartAxes?.createLabelDrivenTicksPlugin,
+      'chart-animations-and-transitions.js': Shared.chartAnimations?.withChartJsTiming,
+      'chart-tooltips-and-hover.js': Shared.chartTooltips?.tooltipOptions,
+      'chart-responsive-layouts-and-touch.js': Shared.chartResponsive?.getLayout,
+      'chart-reference-lines-and-annotations.js': Shared.chartAnnotations?.createPlugin,
+      'chart-legends-and-interactions.js': Shared.chartLegends?.mount
+    };
+
+    const missing = Object.keys(required).filter(name => !required[name]);
+
+    if (missing.length) {
+      console.error('SA analogue missing scripts:', missing);
+      const root = document.getElementById('app');
+      const message = document.getElementById('status');
+      message.textContent = 'Unable to load the SA chart. Please refresh the page.';
+      root.replaceChildren(message);
+      root.classList.remove('is-loading', 'pff-reveal-pending');
+      root.setAttribute('aria-busy', 'false');
+      return;
+    }
 
     const CONFIG = Object.freeze({
       sheetId: '1KEegg33bfnqNQPZ8M6pDzrIFBYjbquayK3FOprPCTlE',
@@ -285,15 +288,10 @@
     const RAW_SERIES_COUNT = 40;
     const FULL_TIME_HOURS = 38;
     const BREAK_YEAR = 2015;
-    const CHART_TRANSITION_MS = 500;
 
     const SUFFICIENT_DENSITY = 1;
     const SATURATED_DENSITY = 2;
-    const SA_COLOUR = '#f03a47';
-    const MODEL_COLOUR = SA_COLOUR;
-    const SUFFICIENT_COLOUR = '#20c9d7';
-    const SATURATED_COLOUR = '#ff00ff';
-    const BREAK_COLOUR = '#69718a';
+    const MODEL_COLOUR = Shared.settings.stateColours.SA;
 
     const SERIES_SCHEMA = [
       { state: 'NSW', mmm: 1 }, { state: 'NSW', mmm: 2 },
@@ -334,6 +332,7 @@
     const liveDataText = document.getElementById('liveDataText');
     const chartShell = document.getElementById('chartShell');
     const chartCanvas = document.getElementById('chartCanvas');
+    const chartLegend = document.getElementById('chartLegend');
     const modelSummaryValue = document.getElementById('modelSummaryValue');
 
     const state = {
@@ -344,8 +343,6 @@
 
     let chart = null;
     let chartSummary = null;
-    let interactionsController = null;
-    let responsiveController = null;
     let yAxisController = null;
     let displayRows = [];
     let model = null;
@@ -357,12 +354,12 @@
         (Object.prototype.hasOwnProperty.call(value, 'v') ||
          Object.prototype.hasOwnProperty.call(value, 'f'))
       ) {
-        const direct = PFFCharts.numericCell(value);
+        const direct = Shared.text.numericCell(value);
         return Number.isFinite(direct) ? direct : null;
       }
 
       if (value === null || value === undefined || value === '') return null;
-      const cleaned = PFF.cleanText(value)
+      const cleaned = Shared.text.cleanText(value)
         .replace(/,/g, '')
         .replace(/[^0-9.+-]/g, '');
       if (!cleaned || !/\d/.test(cleaned)) return null;
@@ -685,32 +682,13 @@
       return `${value >= 0 ? '+' : '−'}${abs.toFixed(2)} clinicians/10k people/yr`;
     }
 
-    const benchmarksPlugin = {
+    const benchmarksPlugin = Shared.chartAnnotations.createPlugin({
       id: 'pffSaAnalogueBenchmarks',
-      beforeDatasetsDraw(chartInstance) {
-        const y = chartInstance.scales?.y;
-        const { ctx, chartArea } = chartInstance;
-        if (!y || !chartArea) return;
-
-        [
-          { value: SUFFICIENT_DENSITY, colour: SUFFICIENT_COLOUR },
-          { value: SATURATED_DENSITY, colour: SATURATED_COLOUR }
-        ].forEach(item => {
-          const py = y.getPixelForValue(item.value);
-          if (!Number.isFinite(py) || py < chartArea.top || py > chartArea.bottom) return;
-          ctx.save();
-          ctx.strokeStyle = item.colour;
-          ctx.lineCap = 'round';
-          ctx.lineWidth = 2.2;
-          ctx.setLineDash([1, 4]);
-          ctx.beginPath();
-          ctx.moveTo(chartArea.left, Math.round(py) + 0.5);
-          ctx.lineTo(chartArea.right, Math.round(py) + 0.5);
-          ctx.stroke();
-          ctx.restore();
-        });
-      }
-    };
+      items: [
+        { axis: 'y', value: SUFFICIENT_DENSITY, preset: 'sufficient' },
+        { axis: 'y', value: SATURATED_DENSITY, preset: 'saturated' }
+      ]
+    });
 
     const breakpointPlugin = {
       id: 'pffSaAnalogueBreakpoint',
@@ -718,12 +696,12 @@
         const index = displayRows.findIndex(row => row.year === BREAK_YEAR);
         if (index < 0) return;
 
-        const point = chartInstance.getDatasetMeta(0)?.data?.[index];
+        const pixel = chartInstance.scales.x.getPixelForValue(index);
         const { ctx, chartArea } = chartInstance;
-        if (!point || !chartArea || !Number.isFinite(point.x)) return;
+        if (!chartArea || !Number.isFinite(pixel)) return;
 
-        const x = Math.round(point.x) + 0.5;
-        const mobile = PFF.mobileLayout();
+        const x = Math.round(pixel) + 0.5;
+        const { mobile } = Shared.chartResponsive.getLayout();
         const label = 'First Flinders graduates · 2015';
 
         ctx.save();
@@ -750,15 +728,24 @@
       }
     };
 
-    const yearTicksPlugin = PFFCharts.createYearTickMarksPlugin({
+    const yearTicksPlugin = Shared.chartAxes.createLabelDrivenTicksPlugin({
       id: 'pffSaAnalogueYearTicks',
-      getValue({ index }) {
-        return displayRows[index]?.year;
-      }
+      axes: ['x']
     });
+
+    function clearTooltip(chartInstance) {
+      chartInstance.setActiveElements([]);
+      chartInstance.tooltip.setActiveElements([], { x: 0, y: 0 });
+    }
 
     const tooltipTopLayerPlugin = {
       id: 'pffSaAnalogueTooltipTopLayer',
+      beforeUpdate(chartInstance) {
+        const active = chartInstance.tooltip?.getActiveElements() || [];
+        if (active.some(item => !chartInstance.isDatasetVisible(item.datasetIndex))) {
+          clearTooltip(chartInstance);
+        }
+      },
       afterDraw(chartInstance) {
         const tooltip = chartInstance?.tooltip;
         if (!tooltip || !(Number(tooltip.opacity) > 0)) return;
@@ -767,15 +754,18 @@
     };
 
     function tooltipOptions() {
-      return PFFCharts.tooltipOptions({
+      return Shared.chartTooltips.tooltipOptions({
         mode: 'index',
         intersect: true,
         filter(item) {
-          const year = Number(displayRows[item.dataIndex]?.year);
+          if (!item.chart.isDatasetVisible(item.datasetIndex)) return false;
+          const year = displayRows[item.dataIndex]?.year;
           if (!Number.isFinite(year)) return false;
-          return year <= BREAK_YEAR
-            ? item.datasetIndex === 0
-            : item.datasetIndex === 1;
+          // Both segments share the same fitted point at the breakpoint.
+          if (year === BREAK_YEAR) {
+            return item.datasetIndex === (item.chart.isDatasetVisible(0) ? 0 : 1);
+          }
+          return item.datasetIndex === (year < BREAK_YEAR ? 0 : 1);
         },
         callbacks: {
           title(items) {
@@ -786,8 +776,11 @@
             const row = displayRows[context.dataIndex];
             if (!row || !model) return '';
             const fitted = model.fitted(row.year);
-            const slope = row.year < BREAK_YEAR ? model.preSlope : model.postSlope;
-            const phase = row.year < BREAK_YEAR ? 'Pre-2015 slope' : 'Post-2015 slope';
+            // Preserve the post-break slope at 2015 unless only the pre-break line is visible.
+            const usePreSlope = row.year < BREAK_YEAR ||
+              (row.year === BREAK_YEAR && !context.chart.isDatasetVisible(1));
+            const slope = usePreSlope ? model.preSlope : model.postSlope;
+            const phase = usePreSlope ? 'Pre-2015 slope' : 'Post-2015 slope';
             return [
               `Modelled density: ${Number(fitted).toFixed(2)} clinicians / 10k people`,
               `${phase}: ${signedSlope(slope)}`
@@ -797,21 +790,54 @@
       });
     }
 
-    function leftScaleOptions() {
-      return PFFCharts.yScaleOptions(yScale, {
-        afterFit(axis) {
-          axis.width = PFF.mobileLayout() ? 61 : 69;
+    function xScaleOptions() {
+      const styling = Shared.chartStyling;
+      return Shared.chartAxes.withXAxisTickMarks({
+        type: 'category',
+        offset: false,
+        grid: { drawOnChartArea: false },
+        border: { display: false },
+        ticks: {
+          color: styling.palette.ink,
+          padding: 7,
+          autoSkip: false,
+          minRotation: 0,
+          maxRotation: 0,
+          font: styling.getAxisTypography(),
+          callback(value) {
+            const year = Number(this.getLabelForValue(value));
+            return Number.isFinite(year) && year % 2 === 0
+              ? String(year)
+              : '';
+          }
+        },
+        title: {
+          display: true,
+          text: 'Year',
+          color: styling.palette.ink,
+          padding: { top: 3 },
+          font: styling.getAxisTypography(true)
         }
       });
     }
 
     function chartOptions() {
-      return PFFCharts.baseChartOptions({
-        devicePixelRatio: Math.max(2, Math.min(window.devicePixelRatio || 1, 3)),
-        animation: {
-          duration: PFF.reducedMotion() ? 0 : CHART_TRANSITION_MS,
-          easing: 'easeInOutCubic'
+      const { devicePixelRatio } = Shared.chartResponsive.getLayout();
+      const base = Shared.chartStyling.getChartBaseOptions({
+        devicePixelRatio: Math.max(2, devicePixelRatio),
+        resizeDelay: 0,
+        animation: Shared.chartAnimations.isReducedMotion() ? false : {},
+        animations: {
+          colors: {
+            type: 'color',
+            properties: ['borderColor', 'backgroundColor', 'pointBackgroundColor'],
+            duration: 0
+          }
         },
+        transitions: {
+          active: { animation: { easing: 'easeOutCubic' } }
+        },
+        layout: { autoPadding: false },
         interaction: {
           mode: 'index',
           intersect: true,
@@ -822,50 +848,48 @@
           tooltip: tooltipOptions()
         },
         scales: {
-          x: PFFCharts.xYearScaleOptions({
-            ticks: {
-              callback(value, index) {
-                const year = Number(displayRows[index]?.year);
-                return Number.isFinite(year) && year % 2 === 0 ? String(year) : '';
-              }
-            }
-          }),
-          y: leftScaleOptions()
+          x: xScaleOptions(),
+          y: Shared.chartAxes.withStableAxis({
+            min: yScale.min,
+            max: yScale.max,
+            grid: { display: false, drawTicks: false },
+            border: { display: false },
+            ticks: { display: false },
+            title: { display: false }
+          })
         }
       });
+      return Shared.chartAnimations.withChartJsTiming(base);
     }
 
     function buildDatasets(rows) {
       const preData = rows.map(row => row.year <= BREAK_YEAR ? model.fitted(row.year) : null);
       const postData = rows.map(row => row.year >= BREAK_YEAR ? model.fitted(row.year) : null);
 
+      const lineStyle = Shared.chartStyling.getLineStyle({
+        borderColor: MODEL_COLOUR,
+        backgroundColor: MODEL_COLOUR,
+        pointBackgroundColor: MODEL_COLOUR,
+        pointBorderWidth: 0,
+        pointRadius: 0,
+        pointHoverRadius: 0,
+        pointHitRadius: Shared.chartResponsive.getLayout().mobile ? 10 : 7,
+        spanGaps: false,
+        tension: 0
+      });
       return [
-        PFFCharts.lineDataset({
+        {
+          ...lineStyle,
           label: 'Pre-2015 trend',
           data: preData,
-          borderColor: MODEL_COLOUR,
-          backgroundColor: MODEL_COLOUR,
-          borderWidth: 2.7,
-          borderDash: [],
-          pointRadius: 0,
-          pointHoverRadius: 0,
-          pointHitRadius: PFF.mobileLayout() ? 10 : 7,
-          spanGaps: false,
-          tension: 0
-        }),
-        PFFCharts.lineDataset({
+          borderDash: []
+        },
+        {
+          ...lineStyle,
           label: 'Post-2015 trend',
           data: postData,
-          borderColor: MODEL_COLOUR,
-          backgroundColor: MODEL_COLOUR,
-          borderWidth: 2.7,
-          borderDash: [7, 5],
-          pointRadius: 0,
-          pointHoverRadius: 0,
-          pointHitRadius: PFF.mobileLayout() ? 10 : 7,
-          spanGaps: false,
-          tension: 0
-        })
+          borderDash: [7, 5]
+        }
       ];
     }
 
@@ -990,25 +1014,43 @@
         chartCanvas.setAttribute('aria-describedby', chartSummary.id);
         updateSummary();
 
-        interactionsController = PFFCharts.setupChartInteractions({
+        Shared.chartLegends.mount({
+          root: chartLegend,
+          label: 'Toggle SA trend lines',
+          getChart() { return chart; },
+          items: chart.data.datasets.map((dataset, datasetIndex) => ({
+            datasetIndex,
+            label: dataset.label,
+            colour: dataset.borderColor,
+            markerType: dataset.borderDash.length ? 'dash' : 'line',
+            visible: chart.isDatasetVisible(datasetIndex)
+          }))
+        });
+        Shared.chartResponsive.suppressTapFlash(chartCanvas);
+        Shared.chartResponsive.suppressTapFlash(chartLegend);
+
+        // One outside-press controller. Escape redraws only an active tooltip.
+        PFFCharts.setupChartInteractions({
           canvas: chartCanvas,
           getChart() { return chart; }
         });
+        document.addEventListener('keydown', event => {
+          if (event.key !== 'Escape' || !chart?.tooltip?.getActiveElements().length) return;
+          clearTooltip(chart);
+          chart.draw();
+        });
 
-        responsiveController = PFFCharts.createResponsiveController({
+        PFFCharts.createResponsiveController({
           getChart() { return chart; },
           observe: [app, chartShell],
           beforeResize(chartInstance) {
+            const { mobile } = Shared.chartResponsive.getLayout();
             (chartInstance.data.datasets || []).forEach(dataset => {
-              dataset.pointHitRadius = PFF.mobileLayout() ? 10 : 7;
+              dataset.pointHitRadius = mobile ? 10 : 7;
             });
           },
           afterResize() {
             yAxisController?.setImmediately(yScale, 2);
-            chart?.draw();
-          },
-          onRefresh() {
-            chart?.resize();
             chart?.draw();
           }
         });
@@ -1022,6 +1064,9 @@
 
       errorMessage: 'SA analogue data unavailable.'
     });
+  }
+
+  startSaAnalogue();
   </script>
 </body>
 </html>
