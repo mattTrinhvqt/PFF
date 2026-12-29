@@ -194,19 +194,22 @@
       padding: 1px;
     }
 
-    #app[data-service="optometry"] {
+    #app[data-service="optometry"],
+    .sticky-table-header[data-service="optometry"] {
       --eat-accent: var(--eat-optometry-accent);
       --eat-accent-rgb: var(--eat-optometry-accent-rgb);
       --eat-selected-frozen-bg: var(--eat-optometry-selected-frozen-bg);
     }
 
-    #app[data-service="ophthalmology"] {
+    #app[data-service="ophthalmology"],
+    .sticky-table-header[data-service="ophthalmology"] {
       --eat-accent: var(--eat-ophthalmology-accent);
       --eat-accent-rgb: var(--eat-ophthalmology-accent-rgb);
       --eat-selected-frozen-bg: var(--eat-ophthalmology-selected-frozen-bg);
     }
 
-    #app[data-service="favourites"] {
+    #app[data-service="favourites"],
+    .sticky-table-header[data-service="favourites"] {
       --eat-accent: var(--eat-favourites-accent);
       --eat-accent-rgb: var(--eat-favourites-accent-rgb);
       --eat-selected-frozen-bg: var(--eat-favourites-selected-frozen-bg);
@@ -650,9 +653,9 @@
       user-select: none;
     }
 
-    .filter-option:hover {
-      text-decoration: underline;
-      text-underline-offset: 2px;
+    .filter-option:hover,
+    .filter-option:has(input:focus-visible) {
+      background-color: rgba(var(--eat-accent-rgb), 0.055);
     }
 
     .filter-option input {
@@ -792,11 +795,18 @@
 
     .sticky-table-header.is-visible {
       display: block;
+      pointer-events: auto;
     }
 
     .sticky-table-header-scroll {
       width: 100%;
-      overflow: hidden;
+      overflow: auto hidden;
+      overscroll-behavior-x: contain;
+      scrollbar-width: none;
+    }
+
+    .sticky-table-header-scroll::-webkit-scrollbar {
+      display: none;
     }
 
     .sticky-table-header .data-table thead {
@@ -935,10 +945,35 @@
       cursor: pointer;
     }
 
-    .sort-button:hover .sort-label {
-      color: var(--pff-ink);
-      text-decoration: underline;
-      text-underline-offset: 2px;
+    th.sortable-header {
+      cursor: pointer;
+    }
+
+    th.sortable-header:hover .sort-label,
+    .sort-button:focus-visible .sort-label {
+      color: var(--eat-accent);
+    }
+
+    th.sortable-header:has(.sort-button:focus-visible),
+    .practice-action:not(.is-disabled):focus-visible,
+    .refer-action-button:not(.is-disabled):focus-visible {
+      outline: 2px solid rgba(var(--eat-accent-rgb), 0.65);
+      outline-offset: -2px;
+    }
+
+    th.sortable-header:has(.sort-button:focus-visible) .sort-button {
+      outline: none;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .sort-label {
+        transition: color var(--eat-motion-fast) ease;
+      }
+
+      .filter-option,
+      .specialty-evidence-link {
+        transition: background-color var(--eat-motion-fast) ease;
+      }
     }
 
     .sort-indicator {
@@ -995,7 +1030,7 @@
     }
 
     #app[data-service="favourites"] tr[data-row-service] .specialty-evidence-link:focus-visible {
-      outline-color: rgba(var(--eat-favourite-row-accent-rgb), 0.22);
+      outline-color: rgba(var(--eat-favourite-row-accent-rgb), 0.65);
     }
 
     .data-table tbody tr.is-public-service td[data-key="practiceName"] .practice-name-text {
@@ -1079,13 +1114,12 @@
 
     .specialty-evidence-link:hover,
     .specialty-evidence-link:focus-visible {
-      color: var(--eat-accent);
-      text-decoration: none;
+      background-color: rgba(var(--eat-favourite-row-accent-rgb, var(--eat-accent-rgb)), 0.1);
     }
 
     .specialty-evidence-link:focus-visible {
-      outline: 2px solid rgba(var(--eat-accent-rgb), 0.22);
-      outline-offset: 2px;
+      outline: 2px solid rgba(var(--eat-accent-rgb), 0.65);
+      outline-offset: -1px;
     }
 
     .specialty-evidence-group {
@@ -5214,7 +5248,7 @@
           </button>
         </div>
 
-        <div class="service-scope-notice" role="note">This is a <strong>practice (not practitioner) directory</strong> using Google services data. You may search by practitioner, but results show only practices to protect individual privacy.</div>
+        <div class="service-scope-notice" role="note">This is a <strong>practice (not practitioner) directory</strong> using Google services data – online data may be incomplete. You may search by practitioner, but results show only practices to protect individual privacy. Select linked icons or languages to view supporting evidence.</div>
         <div id="searchWrap" class="eat-search-wrap">
           <div class="search-control eat-search-control">
             <div class="eat-search-main">
@@ -6849,8 +6883,6 @@
       'aria-hidden',
       'true'
     );
-
-    stickyTableHeaderScroll.inert = true;
 
     const stickyHeaderTable =
       document.createElement('table');
@@ -14300,6 +14332,7 @@
 
     function syncIntentUi() {
       app.dataset.service = activeServiceType;
+      stickyTableHeader.dataset.service = activeServiceType;
 
       [
         intentOptometry,
@@ -16717,7 +16750,7 @@
                   data-key="${column.key}"
                   scope="col"
                   aria-sort="${ariaSort}"
-                  class="${isSpecialtyColumn ? 'specialty-column-header' : ''}"
+                  class="sortable-header${isSpecialtyColumn ? ' specialty-column-header' : ''}"
                   style="${specialtyHeaderStyle}${distanceHeaderStyle}"
                 >
                   <button
@@ -17287,6 +17320,11 @@
 
     function syncStickyHeaderGeometry() {
       stickyHeaderController.sync();
+      // The cloned cells handle pointer input. Keep just the original buttons in the tab order.
+      stickyHeaderTable.querySelectorAll('.sort-button').forEach(button => {
+        button.inert = true;
+        button.tabIndex = -1;
+      });
 
       const sourceHeaders = [
         ...tableHead.querySelectorAll('th')
@@ -18357,10 +18395,7 @@
     }
 
     function handleSortRequest(event) {
-      const button =
-        event.target.closest(
-          '[data-sort-key]'
-        );
+      const button = event.target.closest('th')?.querySelector('[data-sort-key]');
 
       if (!button) {
         return;
@@ -19136,10 +19171,16 @@
         resetAll
       );
 
-      tableHead.addEventListener(
-        'click',
-        handleSortRequest
-      );
+      tableHead.addEventListener('click', handleSortRequest);
+      stickyHeaderTable.addEventListener('click', handleSortRequest);
+
+      // The shared header already follows the table. Also follow swipes on the pinned row.
+      stickyTableHeaderScroll.addEventListener('scroll', () => {
+        if (stickyTableHeader.classList.contains('is-visible') &&
+            Math.abs(tableScroll.scrollLeft - stickyTableHeaderScroll.scrollLeft) > 0.5) {
+          tableScroll.scrollLeft = stickyTableHeaderScroll.scrollLeft;
+        }
+      }, { passive: true });
 
       dataTable.addEventListener(
         'click',
