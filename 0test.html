@@ -5163,7 +5163,7 @@
                  entry (DD/MM/YYYY), update data-beta-version / aria-label / visible badge text together, and preserve older
                  milestone entries. Do not use em dashes in version log summaries; use commas, semicolons, colons or plain
                  wording instead. -->
-            <div class="eat-beta-badge" tabindex="0" data-action-tooltip="version" data-beta-version="0.900" data-beta-log="0.900|29/12/2026|Ophthalmology settings, public site identification, sorting, phone links, four-digit postcodes, radius suggestions, unfiltered national percentiles with explanations, and coordinated interface motion&#10;0.893|11/11/2026|Additional languages; streamlined filters and ophthalmology specialties; loader and state fixes&#10;0.870|04/11/2026|Referral/contact redesign; leaner directory table; service-transition and loader polish&#10;0.860|03/11/2026|Mode accents; referral UX; layout/loader fixes&#10;0.850|15/10/2026|Added optom practitioners and practitioner URLs" aria-label="E.A.T. Beta version 0.900">E.A.T. Beta v0.900</div>
+            <div class="eat-beta-badge" tabindex="0" data-action-tooltip="version" data-beta-version="0.900" data-beta-log="0.900|29/12/2026|Ophthalmology settings, public site identification, sorting, phone links, four-digit postcodes, radius suggestions, national percentile checks, coordinated interface motion, and keyboard navigation&#10;0.893|11/11/2026|Additional languages; streamlined filters and ophthalmology specialties; loader and state fixes&#10;0.870|04/11/2026|Referral/contact redesign; leaner directory table; service-transition and loader polish&#10;0.860|03/11/2026|Mode accents; referral UX; layout/loader fixes&#10;0.850|15/10/2026|Added optom practitioners and practitioner URLs" aria-label="E.A.T. Beta version 0.900">E.A.T. Beta v0.900</div>
             <div
               id="dataSourceIndicator"
               class="live-data eat-live-data"
@@ -5264,7 +5264,7 @@
 
       <div id="status" role="alert" aria-live="polite"></div>
 
-      <section id="nearbyPanel" class="nearby-panel is-radius-mode is-hidden" aria-live="polite" aria-hidden="true">
+      <section id="nearbyPanel" inert class="nearby-panel is-radius-mode is-hidden" aria-live="polite" aria-hidden="true">
         <div class="nearby-heading-row">
           <div>
             <div class="nearby-section-topline">
@@ -6678,6 +6678,7 @@
 
     let activeServiceType = 'ophthalmology';
     let activeLocation = null;
+    let pendingSavedLocation = null;
     let radiusKm = 3;
     let practiceCountScope = 'radius';
     let phnPracticePercentileReference = [];
@@ -9669,11 +9670,41 @@
       return values.filter(Number.isFinite).sort((a, b) => a - b);
     }
 
+    // Conservative lower bounds for a cold start. Also catch drops exceeding 10%
+    // from a complete snapshot seen on this page, without imposing upper limits.
+    const nationalRowFloors = [16000, 950, 2800];
+
     function buildPercentileReferences() {
       const networks = new Map();
+      const places = new Set();
+      const sizes = [locationRows.length, ophthalmologyRows.length, optometryRows.length];
+      let complete = sizes.every((n, i) => n >= nationalRowFloors[i]);
       for (const row of locationRows) {
+        const key = [row.stateCode, row.postcode, row.suburb.toUpperCase()].join('|');
+        if (places.has(key) || !row.stateCode || !row.postcode) complete = false;
+        places.add(key);
         const phn = cleanText(row.phn);
-        if (phn && !networks.has(phn)) networks.set(phn, row);
+        const previous = networks.get(phn);
+        if (!phn || !Number.isFinite(row.populationNumber) ||
+            !Number.isFinite(row.optometristsNumber) || !Number.isFinite(row.populationCoverageNumber) ||
+            (previous && (previous.populationNumber !== row.populationNumber ||
+              previous.optometristsNumber !== row.optometristsNumber ||
+              previous.populationCoverageNumber !== row.populationCoverageNumber))) complete = false;
+        if (phn && !previous) networks.set(phn, row);
+      }
+      percentileReference.complete = complete && networks.size === 31 &&
+        [ophthalmologyRows, optometryRows].every(sites => {
+          const ids = new Set();
+          for (const site of sites) {
+            if (!networks.has(site.phnCode) || !site.practiceId || ids.has(site.practiceId)) return false;
+            ids.add(site.practiceId);
+          }
+          return true;
+        });
+      if (percentileReference.complete) {
+        sizes.forEach((n, i) => {
+          nationalRowFloors[i] = Math.max(nationalRowFloors[i], Math.ceil(n * 0.9));
+        });
       }
       const rows = Array.from(networks.values());
       percentileReference.population = sortedMetricValues(rows.map(row => row.populationNumber));
@@ -9895,8 +9926,16 @@
     }
 
     function bindPercentileExplanation(button, detail) {
-      const show = () => {
+      const show = (passive = false) => {
         if (explainedPercentile === button) return;
+        // Keep open overlays anchored on hover or focus. Keyboard activation can
+        // bypass the outside pointerdown that normally dismisses them.
+        const menus = Object.values(menuControllers).filter(({ controller }) => controller.open);
+        const suggestions = locationSuggestions.classList.contains('is-visible');
+        if (passive && (menus.length || practiceContactCardTarget || suggestions)) return;
+        menus.forEach(({ controller }) => controller.closeMenu());
+        if (practiceContactCardTarget) hidePracticeContactCard();
+        if (suggestions) hideLocationSuggestions();
         const first = readAccessLayout();
         explainedPercentile?.setAttribute('aria-expanded', 'false');
         explainedPercentile = button;
@@ -9908,14 +9947,14 @@
         revealAccessElement(percentileExplanation, 'hint');
       };
       button.onpointerenter = event => {
-        if (event.pointerType === 'mouse') show();
+        if (event.pointerType === 'mouse') show(true);
       };
       button.onpointerleave = event => {
         if (event.pointerType === 'mouse' && !button.matches(':focus-visible') &&
             explainedPercentile === button) hidePercentileExplanation(true);
       };
       button.onfocus = () => {
-        if (button.matches(':focus-visible')) show();
+        if (button.matches(':focus-visible')) show(true);
       };
       button.onblur = () => {
         requestAnimationFrame(() => {
@@ -9923,7 +9962,7 @@
         });
       };
       button.onclick = event => {
-        if (event.detail && event.pointerType !== 'mouse' && explainedPercentile === button) {
+        if ((!event.detail || event.pointerType !== 'mouse') && explainedPercentile === button) {
           hidePercentileExplanation(true);
         } else {
           show();
@@ -9956,12 +9995,14 @@
 
       if (explainedPercentile && element.contains(explainedPercentile)) hidePercentileExplanation();
       const noSites = element === nearbyPracticePercentile && practiceCountScope === 'radius' && target === 0;
-      const rank = noSites ? null : nationalRank(values, target);
+      const rank = noSites || !percentileReference.complete ? null : nationalRank(values, target);
 
       if (!rank) {
         element._percentileAnimationToken = (element._percentileAnimationToken || 0) + 1;
         element.innerHTML = '<div class="nearby-metric-detail percentile-unavailable"></div>';
-        element.firstElementChild.textContent = noSites ? 'No nearby practices' : 'Percentile unavailable';
+        element.firstElementChild.textContent = !percentileReference.complete
+          ? 'National data incomplete'
+          : noSites ? 'No nearby practices' : 'Percentile unavailable';
         element.removeAttribute('data-percentile');
         return null;
       }
@@ -10922,6 +10963,21 @@
       return count;
     }
 
+    // Match by locality identity, never by a PHN or coordinates which can change.
+    function resolveDirectoryLocation(previous, allowStateCorrection) {
+      const suburb = cleanText(previous.suburb).toUpperCase();
+      const postcode = normalisePostcode(previous.postcode);
+      const state = cleanText(previous.stateCode || previous.state).toUpperCase();
+      if (!suburb || !postcode) return null;
+      const matches = locationRows.filter(row =>
+        row.postcode === postcode && row.suburb.toUpperCase() === suburb
+      );
+      const exact = matches.filter(row => row.stateCode === state);
+      if (exact.length === 1) return exact[0];
+      // A corrected state is safe only when suburb and postcode identify one row.
+      return allowStateCorrection && matches.length === 1 ? matches[0] : null;
+    }
+
     function activeLocationKey(row) {
       if (!row) {
         return '';
@@ -11418,11 +11474,11 @@
         return;
       }
 
-      if (practiceCount === 0) {
+      if (!percentileReference.complete || practiceCount === 0) {
         ++nearbyPercentileToken;
         cancelRadiusWorker('active');
         radiusPercentileBusy = false;
-        renderPercentile(nearbyPracticePercentile, [], 0);
+        renderPercentile(nearbyPracticePercentile, [], practiceCount);
         return;
       }
 
@@ -12151,6 +12207,14 @@
 
       const state =
         PFF.normaliseText(row.stateCode || row.state);
+
+      // Treat an omitted leading zero as an exact locality match only for a real 0xxx row.
+      if (/^0\d{3}$/.test(postcode) && normal.endsWith(postcode.slice(1))) {
+        const shortCode = postcode.slice(1);
+        if (normal === shortCode ||
+            compact === normaliseSearchText(suburb + shortCode) ||
+            compact === normaliseSearchText(suburb + state + shortCode)) return 0;
+      }
 
       const exactLocationForms = new Set(
         [
@@ -13109,6 +13173,7 @@
     }
 
     function clearSelectedLocation({ keepSearch = true } = {}) {
+      pendingSavedLocation = null;
       activeLocation = null;
       activeDistanceLocationKey = '';
       activeRadiusCounts = new Uint32Array(201);
@@ -13454,6 +13519,7 @@
         radiusMode ? '0' : '1'
       );
 
+      practiceRadiusControl.inert = !radiusMode;
       practiceRadiusControl.setAttribute(
         'aria-hidden',
         String(!radiusMode)
@@ -13656,6 +13722,7 @@
         return;
       }
 
+      pendingSavedLocation = null;
       activeLocation = row;
 
       const remainingQuery =
@@ -14301,6 +14368,7 @@
         'is-hidden',
         hidden
       );
+      nearbyPanel.inert = hidden;
       nearbyPanel.setAttribute(
         'aria-hidden',
         String(hidden)
@@ -14432,7 +14500,7 @@
     }
 
 
-    function applyViewUi() {
+    function applyViewUi({ preserveSort = false } = {}) {
       const isOphthalmology =
         activeServiceType === 'ophthalmology';
       const isFavourites =
@@ -14473,11 +14541,11 @@
               : 'Search practices by location, specialty or practitioner'
       );
 
-      if (activeLocation) {
+      if (activeLocation && !preserveSort) {
         sortKey = 'distanceKm';
         sortDirection = 'asc';
         distanceSortWasUserRequested = false;
-      } else if (sortKey === 'distanceKm') {
+      } else if (!activeLocation && sortKey === 'distanceKm') {
         sortKey = DEFAULT_SORT_KEY;
         sortDirection = 'asc';
         distanceSortWasUserRequested = false;
@@ -18025,27 +18093,20 @@
       searchValuesByService[currentServiceKey()] = savedSearch;
       searchInput.value = savedSearch;
 
-      activeLocation = null;
-
-      if (
-        (version3 || current) &&
-        saved.location
-      ) {
-        activeLocation =
-          locationRows.find(
-            row =>
-              cleanText(row.suburb) === cleanText(saved.location.suburb) &&
-              cleanText(row.stateCode) === cleanText(saved.location.state) &&
-              row.postcode === normalisePostcode(saved.location.postcode)
-          ) || null;
-      }
+      const savedLocation = (version3 || current) && saved.location;
+      activeLocation = savedLocation
+        ? resolveDirectoryLocation(savedLocation, authoritativeLiveDataLoaded)
+        : null;
+      // A saved locality may be absent from the initial, older snapshot.
+      pendingSavedLocation = savedLocation && !activeLocation && !authoritativeLiveDataLoaded
+        ? savedLocation : null;
 
       if (activeLocation) {
         prepareActiveLocationDistances();
 
         if (
           saved.version <= 4 &&
-          normaliseSearchText(searchInput.value) ===
+          normaliseSearchText(searchInput.value.trim().replace(/\b(\d{3})$/, '0$1')) ===
             normaliseSearchText(locationDisplayLabel(activeLocation))
         ) {
           searchInput.value = '';
@@ -18169,6 +18230,7 @@
       searchInput.value = '';
       searchValuesByService[currentServiceKey()] = '';
       resetMobileSearchAutoPosition();
+      pendingSavedLocation = null;
       activeLocation = null;
       activeDistanceLocationKey = '';
       activeRadiusCounts = new Uint32Array(201);
@@ -18236,6 +18298,7 @@
         activeServiceType !== 'ophthalmology';
 
       activeServiceType = 'ophthalmology';
+      pendingSavedLocation = null;
       activeLocation = null;
       activeDistanceLocationKey = '';
       activeRadiusCounts = new Uint32Array(201);
@@ -18541,6 +18604,7 @@
       searchInput.addEventListener(
         'input',
         () => {
+          pendingSavedLocation = null;
           searchValuesByService[currentServiceKey()] =
             searchInput.value;
 
@@ -19771,8 +19835,21 @@
       authoritativeLiveDataLoaded =
         authoritativeLiveDataLoaded || loaded?.source === 'live';
 
+      const previousLocation = activeLocation || pendingSavedLocation;
+      const retryingSavedLocation = Boolean(pendingSavedLocation);
+      if (previousLocation) {
+        clearTimeout(nearbyPercentileTimer);
+        radiusPercentileBusy = false;
+        activeLocation = resolveDirectoryLocation(previousLocation, authoritativeLiveDataLoaded);
+        pendingSavedLocation = null;
+      }
+
       const prepared = ensureServicePrepared(activeServiceType);
       applyPreparedServiceState(prepared);
+      if (activeLocation) {
+        prepareActiveLocationDistances();
+        nearbyUnfilteredCount = activeRadiusCounts[radiusKm] || 0;
+      }
 
       if (expandedLanguageRows.size) {
         invalidateExpandedLanguageRowGeometry();
@@ -19897,7 +19974,10 @@
       syncFilterAllStates();
       updateFilterButtonLabels();
       updateRadiusUi();
-      applyViewUi();
+      applyViewUi({ preserveSort: !retryingSavedLocation });
+      if (previousLocation && !activeLocation) {
+        showStatusToast('Location could not be matched after the update. Please select a suburb or postcode again.');
+      }
 
       return finishDatasetRender();
     }
